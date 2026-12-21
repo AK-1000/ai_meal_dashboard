@@ -3,7 +3,12 @@ import { withAdminAuth, logAdminAction } from '@/lib/auth-helpers';
 
 export const POST = withAdminAuth(async (req: NextRequest, admin) => {
   try {
-    const { userId, height, weight, targetWeight, preferredDiet, country } = await req.json();
+    const {
+      userId,
+      mode = 'standard',
+      userNotes = '',
+      forceRegenerate = true,
+    } = await req.json();
 
     if (!userId) {
       return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
@@ -14,42 +19,51 @@ export const POST = withAdminAuth(async (req: NextRequest, admin) => {
       return NextResponse.json({ error: 'Authorization token is required' }, { status: 401 });
     }
 
-    const backendUrl = `${process.env.BACKEND_API_URL}/api/v1/nutrition/meal-plan`;
-    
+    const baseUrl = (process.env.BACKEND_API_URL || '').replace(/\/+$/, '');
+    if (!baseUrl) {
+      return NextResponse.json({ error: 'BACKEND_API_URL is not configured' }, { status: 500 });
+    }
+
+    const backendUrl = `${baseUrl}/api/v1/admin/meals/trigger`;
+
     const backendRes = await fetch(backendUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': authHeader
+        'Authorization': authHeader,
       },
       body: JSON.stringify({
         userId,
-        height,
-        weight,
-        target_weight: targetWeight,
-        diet_type: preferredDiet,
-        country: country || 'US'
-      })
+        mode: mode === 'redo' ? 'redo' : 'standard',
+        userNotes,
+        forceRegenerate: Boolean(forceRegenerate),
+      }),
     });
 
-    const result = await backendRes.json();
+    const result = await backendRes.json().catch(() => ({}));
 
     if (!backendRes.ok) {
-      return NextResponse.json({ error: result.error || 'Backend failed to trigger generation' }, { status: backendRes.status });
+      return NextResponse.json(
+        { error: result.error || 'Backend failed to trigger meal plan generation' },
+        { status: backendRes.status }
+      );
     }
 
     await logAdminAction(
       admin.id,
-      'meal_plan.trigger',
+      mode === 'redo' ? 'meal_plan.redo' : 'meal_plan.trigger',
       'user',
       userId,
-      { result },
+      { mode, userNotes, forceRegenerate, result },
       req
     );
 
     return NextResponse.json(result);
   } catch (err: any) {
     console.error('Error triggering meal plan:', err);
-    return NextResponse.json({ error: err.message || 'Internal Server Error' }, { status: 500 });
+    return NextResponse.json(
+      { error: err.message || 'Internal Server Error' },
+      { status: 500 }
+    );
   }
 });

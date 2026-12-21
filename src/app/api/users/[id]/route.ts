@@ -105,12 +105,30 @@ export const GET = withAdminAuth(async (req: NextRequest, admin) => {
       .order('created_at', { ascending: false })
       .limit(30);
 
+    // 7. Fetch user's meal plans & generation jobs for support inspection
+    const [{ data: mealPlans }, { data: mealPlanJobs }] = await Promise.all([
+      supabaseAdmin
+        .from('user_meal_plans')
+        .select('id, start_date, end_date, completed, created_at')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(10),
+      supabaseAdmin
+        .from('job_status')
+        .select('id, type, status, progress, stage, error_code, error_message, attempt_count, created_at, updated_at, completed_at, result, metrics')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(15),
+    ]);
+
     return NextResponse.json({
       user,
       subscriptions: subscriptions || [],
       payments: combinedPayments,
       auditLogs: auditLogs || [],
       appLogs: appLogs || [],
+      mealPlans: mealPlans || [],
+      mealPlanJobs: mealPlanJobs || [],
       healthLogs: {
         waterLogs: waterLogs || [],
         weightLogs: weightLogs || [],
