@@ -27,7 +27,7 @@ export const PATCH = withAdminAuth(async (req: NextRequest, admin) => {
       admin.id,
       'promo_code.bulk_update',
       'promo_code',
-      'bulk',
+      null,
       { count: ids.length, ids, status },
       req
     );
@@ -37,4 +37,4 @@ export const PATCH = withAdminAuth(async (req: NextRequest, admin) => {
     console.error('Error bulk updating promo codes:', err);
     return NextResponse.json({ error: err.message || 'Failed to bulk update promo codes' }, { status: 500 });
   }
-});
+}, ['super_admin', 'content_manager']);

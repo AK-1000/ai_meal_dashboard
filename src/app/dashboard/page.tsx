@@ -29,8 +29,14 @@ import {
 } from 'recharts';
 import { toast } from 'sonner';
 
-const COLORS = ['#4CAF50', '#26A69A', '#FF9800', '#2196F3', '#F44336'];
+const COLORS = ['#4CAF50', '#26A69A', '#FF9800', '#2196F3', '#F44336', '#8B5CF6'];
 const TIER_COLORS: Record<string, string> = {
+  'Active Paying (Pro)': '#3B82F6',
+  'Active Paying (VIP)': '#8B5CF6',
+  'Active Trial': '#F59E0B',
+  'Trial Churned': '#EF4444',
+  'Signed Up Only': '#94A3B8',
+  'Back Office': '#6366F1',
   'Pro Trial': '#F59E0B',
   'Pro (Paid)': '#3B82F6',
   'Pro': '#3B82F6',
@@ -83,43 +89,53 @@ export default function OverviewPage() {
   }
 
   const { stats, charts, recentActivity } = data || {
-    stats: { totalUsers: 0, activeSubs: 0, currentMonthRevenue: 0 },
+    stats: {
+      totalUsers: 0,
+      activeSubs: 0,
+      currentMonthRevenue: 0,
+      realMrr: 0,
+      buckets: {
+        active_paying: 0,
+        active_trial: 0,
+        trial_churned: 0,
+        signed_up_only: 0,
+        back_office: 0,
+        active_paid_pro: 0,
+        active_paid_vip: 0,
+      },
+    },
     charts: { platformSplit: [], tierSplit: [], signupTrend: [] },
     recentActivity: { users: [], payments: [] }
+  };
+  const buckets = stats.buckets || {
+    active_paying: stats.activeSubs || 0,
+    active_trial: 0,
+    trial_churned: 0,
+    signed_up_only: 0,
+    back_office: 0,
+    active_paid_pro: 0,
+    active_paid_vip: 0,
   };
 
   return (
     <div style={styles.container}>
       <div style={styles.welcomeSection}>
         <h1 style={styles.welcomeTitle}>Welcome Back</h1>
-        <p style={styles.welcomeSubtitle}>Here is what's happening with AI Meal today.</p>
+        <p style={styles.welcomeSubtitle}>Real-time production subscribers, funnel breakdown, and verified revenue.</p>
       </div>
 
-      {/* KPI Cards Grid */}
-      <div className="stats-grid">
+      {/* Primary KPI Cards Grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1.25rem' }}>
         <div className="card" style={styles.kpiCard}>
           <div style={styles.kpiHeader}>
-            <span style={styles.kpiTitle}>Total Users</span>
-            <div style={{ ...styles.kpiIconContainer, backgroundColor: 'rgba(33, 150, 243, 0.1)', color: '#2196F3' }}>
-              <Users size={20} />
+            <span style={styles.kpiTitle}>Real MRR</span>
+            <div style={{ ...styles.kpiIconContainer, backgroundColor: 'rgba(22, 163, 74, 0.1)', color: '#16A34A' }}>
+              <DollarSign size={20} />
             </div>
           </div>
           <div style={styles.kpiBody}>
-            <span style={styles.kpiValue}>{stats.totalUsers}</span>
-            <span style={styles.kpiSubtext}>Registered profiles</span>
-          </div>
-        </div>
-
-        <div className="card" style={styles.kpiCard}>
-          <div style={styles.kpiHeader}>
-            <span style={styles.kpiTitle}>Active Subscriptions</span>
-            <div style={{ ...styles.kpiIconContainer, backgroundColor: 'rgba(76, 175, 80, 0.1)', color: '#4CAF50' }}>
-              <CreditCard size={20} />
-            </div>
-          </div>
-          <div style={styles.kpiBody}>
-            <span style={styles.kpiValue}>{stats.activeSubs}</span>
-            <span style={styles.kpiSubtext}>Pro / VIP Active users</span>
+            <span style={{ ...styles.kpiValue, color: '#16A34A' }}>${Number(stats.realMrr || 0).toFixed(2)}</span>
+            <span style={styles.kpiSubtext}>Production paying only (excl. Back Office & Sandbox)</span>
           </div>
         </div>
 
@@ -131,9 +147,73 @@ export default function OverviewPage() {
             </div>
           </div>
           <div style={styles.kpiBody}>
-            <span style={styles.kpiValue}>${Number(stats.currentMonthRevenue).toLocaleString()}</span>
-            <span style={styles.kpiSubtext}>Collected this month</span>
+            <span style={styles.kpiValue}>${Number(stats.currentMonthRevenue || 0).toFixed(2)}</span>
+            <span style={styles.kpiSubtext}>Verified production charges this month</span>
           </div>
+        </div>
+
+        <div className="card" style={styles.kpiCard}>
+          <div style={styles.kpiHeader}>
+            <span style={styles.kpiTitle}>Active Paying</span>
+            <div style={{ ...styles.kpiIconContainer, backgroundColor: 'rgba(76, 175, 80, 0.1)', color: '#4CAF50' }}>
+              <CreditCard size={20} />
+            </div>
+          </div>
+          <div style={styles.kpiBody}>
+            <span style={styles.kpiValue}>{buckets.active_paying}</span>
+            <span style={styles.kpiSubtext}>{buckets.active_paid_pro || 0} Pro &bull; {buckets.active_paid_vip || 0} VIP</span>
+          </div>
+        </div>
+
+        <div className="card" style={styles.kpiCard}>
+          <div style={styles.kpiHeader}>
+            <span style={styles.kpiTitle}>Total Users</span>
+            <div style={{ ...styles.kpiIconContainer, backgroundColor: 'rgba(33, 150, 243, 0.1)', color: '#2196F3' }}>
+              <Users size={20} />
+            </div>
+          </div>
+          <div style={styles.kpiBody}>
+            <span style={styles.kpiValue}>{stats.totalUsers}</span>
+            <span style={styles.kpiSubtext}>Across all 5 funnel buckets</span>
+          </div>
+        </div>
+      </div>
+
+      {/* 5-Bucket User Funnel Strip */}
+      <div className="card" style={{ padding: '1.25rem 1.5rem' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+          <h3 className="title-medium">5-Bucket Customer Funnel</h3>
+          <Link href="/dashboard/users" style={styles.viewAllLink}>
+            <span>Inspect Users</span>
+            <ArrowRight size={14} />
+          </Link>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '0.875rem' }}>
+          {[
+            { label: 'Active Paying', value: buckets.active_paying, color: '#16A34A', bg: '#F0FDF4', border: '#BBF7D0', sub: 'Paid store / prepaid' },
+            { label: 'Active Trial', value: buckets.active_trial, color: '#D97706', bg: '#FFFBEB', border: '#FDE68A', sub: '7-day Pro Trial' },
+            { label: 'Trial Churned', value: buckets.trial_churned, color: '#DC2626', bg: '#FEF2F2', border: '#FECACA', sub: 'Expired / canceled' },
+            { label: 'Signed Up Only', value: buckets.signed_up_only, color: '#475569', bg: '#F8FAFC', border: '#E2E8F0', sub: 'Never started plan' },
+            { label: 'Back Office', value: buckets.back_office, color: '#6366F1', bg: '#EEF2FF', border: '#C7D2FE', sub: 'Admin / comp (excl. MRR)' },
+          ].map((b) => (
+            <div
+              key={b.label}
+              style={{
+                backgroundColor: b.bg,
+                border: `1px solid ${b.border}`,
+                borderRadius: '10px',
+                padding: '0.875rem 1rem',
+              }}
+            >
+              <div style={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', color: b.color, letterSpacing: '0.04em' }}>
+                {b.label}
+              </div>
+              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#0F172A', margin: '0.25rem 0' }}>
+                {b.value}
+              </div>
+              <div style={{ fontSize: '0.7rem', color: '#64748B' }}>{b.sub}</div>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -259,12 +339,18 @@ export default function OverviewPage() {
                       <span style={styles.itemMeta}>{u.email}</span>
                     </div>
                     <div style={styles.itemAction}>
-                      {isVip ? (
+                      {u.is_back_office ? (
+                        <span className="badge" style={{ backgroundColor: '#EEF2FF', color: '#4F46E5', border: '1px solid #C7D2FE', fontWeight: 600 }}>
+                          BACK OFFICE
+                        </span>
+                      ) : isVip ? (
                         <span className="badge badge-primary">VIP</span>
-                      ) : isTrial ? (
+                      ) : u.bucket === 'active_trial' ? (
                         <span className="badge" style={{ backgroundColor: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A', fontWeight: 600 }}>
                           PRO TRIAL
                         </span>
+                      ) : u.bucket === 'signed_up_only' ? (
+                        <span className="badge badge-neutral">SIGNED UP</span>
                       ) : (
                         <span className="badge badge-info">PRO</span>
                       )}
@@ -300,13 +386,13 @@ export default function OverviewPage() {
                   </div>
                   <div className="flex-center" style={{ ...styles.itemAction, flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
                     <span className={`badge ${
-                      p.status === 'success' ? 'badge-success' : 
+                      p.status === 'succeeded' || p.status === 'success' ? 'badge-success' : 
                       p.status === 'refunded' ? 'badge-warning' : 'badge-error'
                     }`}>
                       {p.status}
                     </span>
                     <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-                      {p.platform?.toUpperCase()}
+                      {p.platform?.toUpperCase()}{p.event_type ? ` • ${String(p.event_type).replace(/_/g, ' ')}` : ''}
                     </span>
                   </div>
                 </div>

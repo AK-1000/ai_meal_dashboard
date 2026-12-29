@@ -1,12 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { withAdminAuth } from '@/lib/auth-helpers';
 import { supabaseAdmin } from '@/lib/supabase-admin';
+import {
+  classifyUserBucket,
+  computeBucketStats,
+  isBackOfficeUser,
+  PRO_PLAN_ID,
+  VIP_PLAN_ID,
+} from '@/lib/billing-metrics';
 
 export const GET = withAdminAuth(async (req: NextRequest) => {
   try {
     const searchParams = req.nextUrl.searchParams;
-    const page = parseInt(searchParams.get('page') || '1');
-    const limit = parseInt(searchParams.get('limit') || '10');
+    const page = parseInt(searchParams.get('page') || '1', 10);
+    const limit = parseInt(searchParams.get('limit') || '10', 10);
     const search = searchParams.get('search') || '';
     const status = searchParams.get('status') || '';
     const planName = searchParams.get('plan') || '';
@@ -17,7 +24,10 @@ export const GET = withAdminAuth(async (req: NextRequest) => {
 
     let query = supabaseAdmin
       .from('user_subscriptions')
-      .select('*, users:user_id(id, email, name, device_platform, trial_status, trial_ends_at), subscription_plans:plan_id(id, name, price_monthly, price_yearly)', { count: 'exact' });
+      .select(
+        '*, users:user_id(id, email, name, device_platform, trial_status, trial_provider, trial_ends_at, subscription_status, subscription_tier, plan_end_date, account_origin, current_subscription_id), subscription_plans:plan_id(id, name, price_monthly, price_yearly)',
+        { count: 'exact' }
+      );
 
     // 1. Filter by search (match email or name in users table)
     if (search) {
@@ -26,7 +36,7 @@ export const GET = withAdminAuth(async (req: NextRequest) => {
         .select('id')
         .or(`email.ilike.%${search}%,name.ilike.%${search}%`);
 
-      const userIds = (matchedUsers || []).map(u => u.id);
+      const userIds = (matchedUsers || []).map((u) => u.id);
       if (userIds.length > 0) {
         query = query.in('user_id', userIds);
       } else {
@@ -38,6 +48,8 @@ export const GET = withAdminAuth(async (req: NextRequest) => {
     if (status) {
       if (status === 'trialing') {
         query = query.or('status.eq.trialing,billing_mode.eq.trial');
+      } else if (status === 'back_office') {
+        query = query.or('billing_provider.eq.admin,billing_provider.eq.manual,billing_mode.eq.complimentary');
       } else {
         query = query.eq('status', status);
       }
@@ -49,9 +61,12 @@ export const GET = withAdminAuth(async (req: NextRequest) => {
       if (p === 'pro_trial' || p === 'trial') {
         query = query.or('billing_mode.eq.trial,status.eq.trialing');
       } else if (p === 'pro' || p === 'pro_paid') {
-        query = query.eq('plan_id', 'e203edfc-8109-4f44-af32-12b5723c1f15').neq('billing_mode', 'trial').neq('status', 'trialing');
+        query = query
+          .eq('plan_id', PRO_PLAN_ID)
+          .neq('billing_mode', 'trial')
+          .neq('status', 'trialing');
       } else if (p === 'vip') {
-        query = query.eq('plan_id', '7080e55e-0002-494b-ada6-763d74325040');
+        query = query.eq('plan_id', VIP_PLAN_ID);
       }
     }
 
@@ -61,7 +76,7 @@ export const GET = withAdminAuth(async (req: NextRequest) => {
         query = query.eq('billing_provider', 'apple');
       } else if (platform === 'android') {
         query = query.eq('billing_provider', 'google');
-      } else if (platform === 'admin' || platform === 'web') {
+      } else if (platform === 'admin' || platform === 'web' || platform === 'back_office') {
         query = query.in('billing_provider', ['admin', 'manual']);
       } else {
         query = query.eq('billing_provider', platform);
@@ -73,52 +88,101 @@ export const GET = withAdminAuth(async (req: NextRequest) => {
       query = query.eq('billing_cycle', cycle);
     }
 
-    const { data: subscriptions, count, error } = await query
-      .order('updated_at', { ascending: false })
-      .range(offset, offset + limit - 1);
+    const [
+      { data: subscriptions, count, error },
+      { count: totalSubs },
+      { data: allUsers },
+      { data: allSubs },
+      { data: plans },
+      { data: storePurchases },
+      { count: canceledSubs },
+    ] = await Promise.all([
+      query.order('updated_at', { ascending: false }).range(offset, offset + limit - 1),
+      supabaseAdmin.from('user_subscriptions').select('*', { count: 'exact', head: true }),
+      supabaseAdmin
+        .from('users')
+        .select(
+          'id, email, subscription_tier, subscription_status, billing_cycle, plan_end_date, trial_status, trial_provider, trial_started_at, trial_ends_at, trial_redemption_id, current_subscription_id, account_origin'
+        ),
+      supabaseAdmin
+        .from('user_subscriptions')
+        .select(
+          'id, user_id, plan_id, status, billing_cycle, billing_provider, billing_mode, current_period_end, grace_period_ends_at'
+        ),
+      supabaseAdmin
+        .from('subscription_plans')
+        .select('id, name, price_monthly, price_yearly'),
+      supabaseAdmin
+        .from('store_purchases')
+        .select('user_id, environment')
+        .order('created_at', { ascending: false }),
+      supabaseAdmin
+        .from('user_subscriptions')
+        .select('*', { count: 'exact', head: true })
+        .in('status', ['canceled', 'expired']),
+    ]);
 
     if (error) throw error;
 
-    // Aggregate Subscription Stats
-    const [
-      { count: totalSubs },
-      { count: activePaidPro },
-      { count: activePaidVip },
-      { count: activeTrials },
-      { count: canceledSubs }
-    ] = await Promise.all([
-      supabaseAdmin.from('user_subscriptions').select('*', { count: 'exact', head: true }),
-      supabaseAdmin.from('users').select('*', { count: 'exact', head: true }).eq('subscription_tier', 'pro').eq('subscription_status', 'active'),
-      supabaseAdmin.from('users').select('*', { count: 'exact', head: true }).eq('subscription_tier', 'vip').eq('subscription_status', 'active'),
-      supabaseAdmin.from('users').select('*', { count: 'exact', head: true }).or('trial_status.eq.active,subscription_status.eq.trialing'),
-      supabaseAdmin.from('users').select('*', { count: 'exact', head: true }).eq('subscription_status', 'canceled')
-    ]);
+    const subsById = new Map<string, any>();
+    (allSubs || []).forEach((s) => subsById.set(s.id, s));
 
-    const activePaid = (activePaidPro || 0) + (activePaidVip || 0);
-    // Approximate MRR: Pro ($10.99) + VIP ($14.99)
-    const estimatedMrr = ((activePaidPro || 0) * 10.99) + ((activePaidVip || 0) * 14.99);
+    const planMap = new Map<string, any>();
+    (plans || []).forEach((p) => planMap.set(p.id, p));
+
+    const storeEnvByUserId = new Map<string, string>();
+    (storePurchases || []).forEach((sp: any) => {
+      if (sp.user_id && !storeEnvByUserId.has(sp.user_id)) {
+        storeEnvByUserId.set(sp.user_id, sp.environment || 'production');
+      }
+    });
+
+    const buckets = computeBucketStats(
+      allUsers || [],
+      subsById,
+      planMap,
+      storeEnvByUserId
+    );
+
+    const decoratedSubs = (subscriptions || []).map((sub: any) => {
+      const u = sub.users;
+      const backOffice = isBackOfficeUser(u, sub);
+      const bucket = u ? classifyUserBucket(u, sub) : (backOffice ? 'back_office' : 'trial_churned');
+      return {
+        ...sub,
+        is_back_office: backOffice,
+        bucket,
+      };
+    });
 
     return NextResponse.json({
-      subscriptions,
+      subscriptions: decoratedSubs,
       stats: {
         total: totalSubs || 0,
-        activePaid,
-        activePaidPro: activePaidPro || 0,
-        activePaidVip: activePaidVip || 0,
-        activeTrials: activeTrials || 0,
+        activePaid: buckets.active_paying,
+        activePaidPro: buckets.active_paid_pro,
+        activePaidVip: buckets.active_paid_vip,
+        activeTrials: buckets.active_trial,
+        trialChurned: buckets.trial_churned,
+        backOffice: buckets.back_office,
+        signedUpOnly: buckets.signed_up_only,
         canceled: canceledSubs || 0,
-        estimatedMrr: Number(estimatedMrr.toFixed(2))
+        estimatedMrr: buckets.real_mrr,
+        realMrr: buckets.real_mrr,
+        sandboxPaying: buckets.sandbox_paying,
       },
       pagination: {
         page,
         limit,
         total: count || 0,
-        pages: Math.ceil((count || 0) / limit),
-      }
+        pages: Math.ceil((count || 0) / limit) || 1,
+      },
     });
-
   } catch (err: any) {
     console.error('Error fetching subscriptions:', err);
-    return NextResponse.json({ error: err.message || 'Failed to fetch subscriptions' }, { status: 500 });
+    return NextResponse.json(
+      { error: err.message || 'Failed to fetch subscriptions' },
+      { status: 500 }
+    );
   }
 });

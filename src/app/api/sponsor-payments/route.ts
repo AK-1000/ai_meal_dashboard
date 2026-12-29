@@ -146,4 +146,4 @@ export const POST = withAdminAuth(async (req: NextRequest, currentAdmin) => {
     console.error('Error creating sponsor payment:', err);
     return NextResponse.json({ error: err.message || 'Failed to create payment' }, { status: 500 });
   }
-});
+}, ['super_admin', 'content_manager']);

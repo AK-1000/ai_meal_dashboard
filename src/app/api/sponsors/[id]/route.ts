@@ -72,7 +72,7 @@ export const PATCH = withAdminAuth(async (req: NextRequest, admin) => {
     console.error('Error updating sponsor:', err);
     return NextResponse.json({ error: err.message || 'Failed to update sponsor' }, { status: 500 });
   }
-});
+}, ['super_admin', 'content_manager']);
 
 export const DELETE = withAdminAuth(async (req: NextRequest, admin) => {
   try {
@@ -108,4 +108,4 @@ export const DELETE = withAdminAuth(async (req: NextRequest, admin) => {
     console.error('Error deleting sponsor:', err);
     return NextResponse.json({ error: err.message || 'Failed to delete sponsor' }, { status: 500 });
   }
-});
+}, ['super_admin']);

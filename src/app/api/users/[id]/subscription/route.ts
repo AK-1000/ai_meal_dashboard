@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { withAdminAuth, logAdminAction } from '@/lib/auth-helpers';
 import { supabaseAdmin } from '@/lib/supabase-admin';
-
-const PRO_PLAN_ID = 'e203edfc-8109-4f44-af32-12b5723c1f15';
-const VIP_PLAN_ID = '7080e55e-0002-494b-ada6-763d74325040';
-const FREE_PLAN_ID = '00000000-0000-0000-0000-000000000001';
+import {
+  classifyUserBucket,
+  isBackOfficeUser,
+  PRO_PLAN_ID,
+  VIP_PLAN_ID,
+} from '@/lib/billing-metrics';
 
 export const GET = withAdminAuth(async (req: NextRequest) => {
   try {
@@ -15,10 +17,11 @@ export const GET = withAdminAuth(async (req: NextRequest) => {
       return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
     }
 
-    // 1. Fetch user profile
     const { data: user, error: userErr } = await supabaseAdmin
       .from('users')
-      .select('id, email, name, subscription_tier, subscription_status, billing_cycle, plan_end_date, trial_status, trial_provider, trial_started_at, trial_ends_at, trial_verified_at, current_subscription_id, device_platform')
+      .select(
+        'id, email, name, subscription_tier, subscription_status, billing_cycle, plan_end_date, trial_status, trial_provider, trial_started_at, trial_ends_at, trial_verified_at, current_subscription_id, device_platform, account_origin'
+      )
       .eq('id', userId)
       .single();
 
@@ -26,208 +29,204 @@ export const GET = withAdminAuth(async (req: NextRequest) => {
       return NextResponse.json({ error: 'User not found' }, { status: 404 });
     }
 
-    // 2. Fetch user's subscription records
-    const { data: subscriptions } = await supabaseAdmin
-      .from('user_subscriptions')
-      .select('*, subscription_plans(name, price_monthly, price_yearly)')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false });
+    const [{ data: subscriptions }, { data: plans }] = await Promise.all([
+      supabaseAdmin
+        .from('user_subscriptions')
+        .select('*, subscription_plans(name, price_monthly, price_yearly)')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false }),
+      supabaseAdmin
+        .from('subscription_plans')
+        .select('*')
+        .order('rank', { ascending: true }),
+    ]);
 
-    // 3. Fetch active plans list
-    const { data: plans } = await supabaseAdmin
-      .from('subscription_plans')
-      .select('*')
-      .order('rank', { ascending: true });
+    const activeSub =
+      (subscriptions || []).find((s: any) => s.id === user.current_subscription_id) ||
+      (subscriptions || [])[0] ||
+      null;
+    const isStoreOwned =
+      activeSub &&
+      ['apple', 'google'].includes(String(activeSub.billing_provider || '').toLowerCase()) &&
+      ['active', 'trialing', 'grace_period'].includes(String(activeSub.status || '').toLowerCase()) &&
+      (!activeSub.current_period_end ||
+        new Date(activeSub.current_period_end).getTime() > Date.now());
 
     return NextResponse.json({
-      user,
+      user: {
+        ...user,
+        bucket: classifyUserBucket(user, activeSub),
+        is_back_office: isBackOfficeUser(user, activeSub),
+        is_store_owned: Boolean(isStoreOwned),
+        active_billing_provider: activeSub?.billing_provider || null,
+      },
       subscriptions: subscriptions || [],
       plans: plans || [],
     });
   } catch (err: any) {
     console.error('Error fetching subscription details:', err);
-    return NextResponse.json({ error: err.message || 'Failed to fetch subscription' }, { status: 500 });
+    return NextResponse.json(
+      { error: err.message || 'Failed to fetch subscription' },
+      { status: 500 }
+    );
   }
 });
 
-export const PATCH = withAdminAuth(async (req: NextRequest, admin) => {
-  try {
-    const urlParts = req.nextUrl.pathname.split('/');
-    const userId = urlParts[urlParts.indexOf('users') + 1];
+export const PATCH = withAdminAuth(
+  async (req: NextRequest, admin) => {
+    try {
+      const urlParts = req.nextUrl.pathname.split('/');
+      const userId = urlParts[urlParts.indexOf('users') + 1];
 
-    if (!userId) {
-      return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
-    }
+      if (!userId) {
+        return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
+      }
 
-    const body = await req.json();
-    const { 
-      action, // 'grant_trial' | 'extend_trial' | 'change_tier' | 'convert_to_paid' | 'cancel'
-      trialDays, 
-      trialEndDate,
-      tier, // 'free' | 'pro' | 'vip'
-      billingCycle, // 'monthly' | 'yearly'
-      planEndDate,
-      status // 'active' | 'trialing' | 'canceled' | 'expired'
-    } = body;
+      const body = await req.json();
+      const {
+        action, // 'grant_trial' | 'extend_trial' | 'change_tier' | 'convert_to_paid' | 'cancel'
+        trialDays,
+        trialEndDate,
+        tier, // 'pro' | 'vip'
+        billingCycle, // 'monthly' | 'yearly'
+        planEndDate,
+        status, // 'active' | 'trialing' | 'grace_period' | 'past_due' | 'canceled' | 'expired'
+        forceOverrideStore = false,
+        markBackOffice = false,
+        reason,
+      } = body;
 
-    // Fetch existing user
-    const { data: user, error: fetchErr } = await supabaseAdmin
-      .from('users')
-      .select('*')
-      .eq('id', userId)
-      .single();
+      const { data: user, error: fetchErr } = await supabaseAdmin
+        .from('users')
+        .select('*')
+        .eq('id', userId)
+        .single();
 
-    if (fetchErr || !user) {
-      return NextResponse.json({ error: 'User not found' }, { status: 404 });
-    }
+      if (fetchErr || !user) {
+        return NextResponse.json({ error: 'User not found' }, { status: 404 });
+      }
 
-    const now = new Date();
-    const userUpdates: any = { updated_at: now.toISOString() };
-    const subUpdates: any = { updated_at: now.toISOString() };
+      const now = new Date();
+      let targetPlanId = tier === 'vip' ? VIP_PLAN_ID : PRO_PLAN_ID;
+      let targetStatus = status || 'active';
+      let targetCycle = billingCycle || user.billing_cycle || 'monthly';
+      let targetMode: 'complimentary' | 'trial' = 'complimentary';
+      let targetPeriodEnd: Date | null = null;
+      let actionReason = reason || `Admin action: ${action}`;
 
-    let resolvedPlanId = PRO_PLAN_ID;
-
-    if (action === 'grant_trial' || action === 'extend_trial') {
-      const days = Number(trialDays) || 7;
-      let newEnd: Date;
-
-      if (trialEndDate) {
-        newEnd = new Date(trialEndDate);
-      } else if (action === 'extend_trial' && user.trial_ends_at && new Date(user.trial_ends_at) > now) {
-        newEnd = new Date(new Date(user.trial_ends_at).getTime() + days * 24 * 60 * 60 * 1000);
+      if (action === 'grant_trial' || action === 'extend_trial') {
+        const days = Number(trialDays) || 7;
+        targetPlanId = PRO_PLAN_ID;
+        targetStatus = 'trialing';
+        targetMode = 'trial';
+        if (trialEndDate) {
+          targetPeriodEnd = new Date(trialEndDate);
+        } else if (
+          action === 'extend_trial' &&
+          user.trial_ends_at &&
+          new Date(user.trial_ends_at) > now
+        ) {
+          targetPeriodEnd = new Date(
+            new Date(user.trial_ends_at).getTime() + days * 24 * 60 * 60 * 1000
+          );
+        } else {
+          targetPeriodEnd = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+        }
+      } else if (action === 'convert_to_paid') {
+        targetPlanId = tier === 'vip' ? VIP_PLAN_ID : PRO_PLAN_ID;
+        targetStatus = 'active';
+        targetMode = 'complimentary';
+        targetCycle = billingCycle || 'monthly';
+        targetPeriodEnd = planEndDate
+          ? new Date(planEndDate)
+          : targetCycle === 'yearly'
+            ? new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000)
+            : new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+      } else if (action === 'change_tier') {
+        targetPlanId = tier === 'vip' ? VIP_PLAN_ID : PRO_PLAN_ID;
+        targetStatus = status || 'active';
+        targetMode = targetStatus === 'trialing' ? 'trial' : 'complimentary';
+        targetPeriodEnd = planEndDate
+          ? new Date(planEndDate)
+          : targetCycle === 'yearly'
+            ? new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000)
+            : new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+      } else if (action === 'cancel') {
+        targetPlanId = user.subscription_tier === 'vip' ? VIP_PLAN_ID : PRO_PLAN_ID;
+        targetStatus = 'canceled';
+        targetMode = 'complimentary';
+        targetPeriodEnd = now;
+        actionReason = reason || 'Cancelled by administrator in dashboard';
       } else {
-        newEnd = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+        return NextResponse.json({ error: `Unknown subscription action '${action}'` }, { status: 400 });
       }
 
-      userUpdates.subscription_tier = 'pro';
-      userUpdates.subscription_status = 'trialing';
-      userUpdates.trial_status = 'active';
-      userUpdates.trial_provider = 'admin';
-      userUpdates.trial_started_at = user.trial_started_at || now.toISOString();
-      userUpdates.trial_ends_at = newEnd.toISOString();
-      userUpdates.trial_verified_at = user.trial_verified_at || now.toISOString();
-      userUpdates.plan_end_date = newEnd.toISOString();
-      userUpdates.billing_cycle = billingCycle || user.billing_cycle || 'monthly';
+      const { data: rpcResult, error: rpcErr } = await supabaseAdmin.rpc(
+        'rpc_admin_manage_subscription',
+        {
+          p_user_id: userId,
+          p_plan_id: targetPlanId,
+          p_status: targetStatus,
+          p_billing_cycle: targetCycle,
+          p_period_end: targetPeriodEnd ? targetPeriodEnd.toISOString() : null,
+          p_billing_mode: targetMode,
+          p_admin_id: admin.id,
+          p_reason: actionReason,
+          p_force_override_store: Boolean(forceOverrideStore),
+          p_mark_back_office: Boolean(markBackOffice),
+        }
+      );
 
-      resolvedPlanId = PRO_PLAN_ID;
-      subUpdates.plan_id = PRO_PLAN_ID;
-      subUpdates.status = 'trialing';
-      subUpdates.billing_mode = 'trial';
-      subUpdates.billing_provider = 'admin';
-      subUpdates.billing_cycle = userUpdates.billing_cycle;
-      subUpdates.current_period_start = userUpdates.trial_started_at;
-      subUpdates.current_period_end = newEnd.toISOString();
-      subUpdates.cancel_at_period_end = false;
-
-    } else if (action === 'convert_to_paid') {
-      const targetTier = tier === 'vip' ? 'vip' : 'pro';
-      const targetPlanId = targetTier === 'vip' ? VIP_PLAN_ID : PRO_PLAN_ID;
-      const cycle = billingCycle || 'monthly';
-      const end = planEndDate 
-        ? new Date(planEndDate) 
-        : (cycle === 'yearly' ? new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000) : new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000));
-
-      userUpdates.subscription_tier = targetTier;
-      userUpdates.subscription_status = 'active';
-      userUpdates.trial_status = 'converted';
-      userUpdates.plan_end_date = end.toISOString();
-      userUpdates.billing_cycle = cycle;
-
-      resolvedPlanId = targetPlanId;
-      subUpdates.plan_id = targetPlanId;
-      subUpdates.status = 'active';
-      subUpdates.billing_mode = 'recurring';
-      subUpdates.billing_provider = 'admin';
-      subUpdates.billing_cycle = cycle;
-      subUpdates.current_period_start = now.toISOString();
-      subUpdates.current_period_end = end.toISOString();
-      subUpdates.cancel_at_period_end = false;
-
-    } else if (action === 'change_tier') {
-      const targetTier = tier === 'vip' ? 'vip' : 'pro';
-      const targetPlanId = targetTier === 'vip' ? VIP_PLAN_ID : PRO_PLAN_ID;
-      const cycle = billingCycle || user.billing_cycle || 'monthly';
-      const end = planEndDate 
-        ? new Date(planEndDate) 
-        : (cycle === 'yearly' ? new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000) : new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000));
-
-      userUpdates.subscription_tier = targetTier;
-      userUpdates.subscription_status = status || 'active';
-      userUpdates.plan_end_date = end.toISOString();
-      userUpdates.billing_cycle = cycle;
-
-      resolvedPlanId = targetPlanId;
-      subUpdates.plan_id = targetPlanId;
-      subUpdates.status = status || 'active';
-      subUpdates.billing_mode = 'recurring';
-      subUpdates.billing_provider = 'admin';
-      subUpdates.billing_cycle = cycle;
-      subUpdates.current_period_start = now.toISOString();
-      subUpdates.current_period_end = end.toISOString();
-
-    } else if (action === 'cancel') {
-      userUpdates.subscription_status = 'canceled';
-      userUpdates.trial_status = user.trial_status === 'active' ? 'expired' : user.trial_status;
-
-      subUpdates.status = 'canceled';
-      subUpdates.cancel_at_period_end = true;
-      subUpdates.canceled_at = now.toISOString();
-      subUpdates.cancellation_reason = 'Cancelled by administrator in dashboard';
-    }
-
-    // 1. Update public.users
-    const { data: updatedUser, error: updateErr } = await supabaseAdmin
-      .from('users')
-      .update(userUpdates)
-      .eq('id', userId)
-      .select()
-      .single();
-
-    if (updateErr) throw updateErr;
-
-    // 2. Synchronize user_subscriptions table
-    if (user.current_subscription_id) {
-      await supabaseAdmin
-        .from('user_subscriptions')
-        .update(subUpdates)
-        .eq('id', user.current_subscription_id);
-    } else {
-      const { data: newSub } = await supabaseAdmin
-        .from('user_subscriptions')
-        .insert({
-          user_id: userId,
-          plan_id: resolvedPlanId,
-          ...subUpdates,
-          created_at: now.toISOString(),
-        })
-        .select('id')
-        .maybeSingle();
-
-      if (newSub?.id) {
-        await supabaseAdmin
-          .from('users')
-          .update({ current_subscription_id: newSub.id })
-          .eq('id', userId);
+      if (rpcErr) {
+        if (rpcErr.message && rpcErr.message.includes('STORE_OWNED_SUBSCRIPTION')) {
+          return NextResponse.json(
+            {
+              code: 'STORE_OWNED_SUBSCRIPTION',
+              error: rpcErr.message.replace('STORE_OWNED_SUBSCRIPTION: ', ''),
+            },
+            { status: 409 }
+          );
+        }
+        throw rpcErr;
       }
+
+      const { data: updatedUser } = await supabaseAdmin
+        .from('users')
+        .select('*')
+        .eq('id', userId)
+        .single();
+
+      await logAdminAction(
+        admin.id,
+        'user_subscription.modify',
+        'user_subscription',
+        userId,
+        {
+          action,
+          targetPlanId,
+          targetStatus,
+          targetCycle,
+          targetMode,
+          periodEnd: targetPeriodEnd?.toISOString() || null,
+          forceOverrideStore: Boolean(forceOverrideStore),
+          markBackOffice: Boolean(markBackOffice),
+          admin_email: admin.email,
+        },
+        req
+      );
+
+      return NextResponse.json({
+        success: true,
+        result: rpcResult,
+        user: updatedUser,
+      });
+    } catch (err: any) {
+      console.error('Error updating subscription:', err);
+      return NextResponse.json(
+        { error: err.message || 'Failed to update subscription' },
+        { status: 500 }
+      );
     }
-
-    // 3. Admin Audit Log
-    await logAdminAction(
-      admin.id,
-      'user_subscription.modify',
-      'user_subscription',
-      userId,
-      { action, updates: userUpdates, admin_email: admin.email },
-      req
-    );
-
-    return NextResponse.json({
-      success: true,
-      user: updatedUser
-    });
-
-  } catch (err: any) {
-    console.error('Error updating subscription:', err);
-    return NextResponse.json({ error: err.message || 'Failed to update subscription' }, { status: 500 });
-  }
-}, ['super_admin', 'content_manager']);
+  },
+  ['super_admin', 'content_manager']
+);

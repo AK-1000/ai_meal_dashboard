@@ -134,7 +134,10 @@ export const GET = withAdminAuth(async (req: NextRequest) => {
     ] = await Promise.all([
       supabaseAdmin.from('sponsors').select('id, name, type, code_prefix, commission_percentage, discount_percentage, default_free_days, status').order('name'),
       supabaseAdmin.from('referral_tracking').select('sponsor_id, payment_status, commission_amount'),
-      supabaseAdmin.from('users').select('id, referred_by_sponsor_id, subscription_status, trial_status, trial_ends_at, plan_end_date'),
+      supabaseAdmin
+        .from('users')
+        .select('id, referred_by_sponsor_id, subscription_status, trial_status, trial_ends_at, plan_end_date')
+        .not('referred_by_sponsor_id', 'is', null),
       supabaseAdmin.from('promo_codes').select('id, sponsor_id, code, free_days, status')
     ]);
 

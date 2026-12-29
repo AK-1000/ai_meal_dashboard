@@ -53,7 +53,7 @@ export const PATCH = withAdminAuth(async (req: NextRequest, admin) => {
     console.error('Error updating promo code:', err);
     return NextResponse.json({ error: err.message || 'Failed to update promo code' }, { status: 500 });
   }
-});
+}, ['super_admin', 'content_manager']);
 
 export const DELETE = withAdminAuth(async (req: NextRequest, admin) => {
   try {
@@ -92,4 +92,4 @@ export const DELETE = withAdminAuth(async (req: NextRequest, admin) => {
     }
     return NextResponse.json({ error: err.message || 'Failed to delete promo code' }, { status: 500 });
   }
-});
+}, ['super_admin']);

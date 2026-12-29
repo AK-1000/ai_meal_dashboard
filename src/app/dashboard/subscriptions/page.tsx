@@ -37,8 +37,11 @@ export default function SubscriptionsPage() {
     activePaidPro: 0,
     activePaidVip: 0,
     activeTrials: 0,
+    trialChurned: 0,
+    backOffice: 0,
     canceled: 0,
-    estimatedMrr: 0
+    estimatedMrr: 0,
+    realMrr: 0,
   });
   const [trackingLoading, setTrackingLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -164,8 +167,6 @@ export default function SubscriptionsPage() {
       areeba_product_code: areebaCode,
       apple_product_id_monthly: appleMonthly,
       apple_product_id_yearly: appleYearly,
-      price_monthly_total: Number(priceMonthly),
-      price_yearly_total: Number(priceYearly)
     };
 
     try {
@@ -306,18 +307,18 @@ export default function SubscriptionsPage() {
       <div style={styles.kpiGrid}>
         <div style={styles.kpiCard}>
           <div style={styles.kpiHeader}>
-            <span style={styles.kpiTitle}>Estimated MRR</span>
+            <span style={styles.kpiTitle}>Real MRR</span>
             <div style={{ ...styles.kpiIcon, backgroundColor: 'rgba(76, 175, 80, 0.1)', color: '#4CAF50' }}>
               <DollarSign size={18} />
             </div>
           </div>
-          <div style={{ ...styles.kpiValue, color: '#16A34A' }}>${stats.estimatedMrr}</div>
-          <div style={styles.kpiSub}>Monthly recurring revenue</div>
+          <div style={{ ...styles.kpiValue, color: '#16A34A' }}>${Number(stats.realMrr ?? stats.estimatedMrr ?? 0).toFixed(2)}</div>
+          <div style={styles.kpiSub}>Excl. Back Office &amp; Sandbox</div>
         </div>
 
         <div style={styles.kpiCard}>
           <div style={styles.kpiHeader}>
-            <span style={styles.kpiTitle}>Paying Subscribers</span>
+            <span style={styles.kpiTitle}>Active Paying</span>
             <div style={{ ...styles.kpiIcon, backgroundColor: 'rgba(33, 150, 243, 0.1)', color: '#2196F3' }}>
               <TrendingUp size={18} />
             </div>
@@ -328,35 +329,35 @@ export default function SubscriptionsPage() {
 
         <div style={styles.kpiCard}>
           <div style={styles.kpiHeader}>
-            <span style={styles.kpiTitle}>In Pro Trial</span>
+            <span style={styles.kpiTitle}>Active Trial</span>
             <div style={{ ...styles.kpiIcon, backgroundColor: 'rgba(255, 152, 0, 0.1)', color: '#FF9800' }}>
               <Clock size={18} />
             </div>
           </div>
           <div style={{ ...styles.kpiValue, color: '#D97706' }}>{stats.activeTrials}</div>
-          <div style={styles.kpiSub}>Active trial users</div>
+          <div style={styles.kpiSub}>7-day Pro Trial</div>
         </div>
 
         <div style={styles.kpiCard}>
           <div style={styles.kpiHeader}>
-            <span style={styles.kpiTitle}>Cancelled / Churned</span>
+            <span style={styles.kpiTitle}>Back Office</span>
+            <div style={{ ...styles.kpiIcon, backgroundColor: 'rgba(99, 102, 241, 0.1)', color: '#6366F1' }}>
+              <Sparkles size={18} />
+            </div>
+          </div>
+          <div style={{ ...styles.kpiValue, color: '#4F46E5' }}>{stats.backOffice ?? 0}</div>
+          <div style={styles.kpiSub}>Admin / comp (excl. MRR)</div>
+        </div>
+
+        <div style={styles.kpiCard}>
+          <div style={styles.kpiHeader}>
+            <span style={styles.kpiTitle}>Churned / Ended</span>
             <div style={{ ...styles.kpiIcon, backgroundColor: 'rgba(239, 68, 68, 0.1)', color: '#EF4444' }}>
               <AlertTriangle size={18} />
             </div>
           </div>
           <div style={{ ...styles.kpiValue, color: '#DC2626' }}>{stats.canceled}</div>
-          <div style={styles.kpiSub}>Total cancellations</div>
-        </div>
-
-        <div style={styles.kpiCard}>
-          <div style={styles.kpiHeader}>
-            <span style={styles.kpiTitle}>Total Records</span>
-            <div style={{ ...styles.kpiIcon, backgroundColor: 'rgba(100, 116, 139, 0.1)', color: '#64748B' }}>
-              <CreditCard size={18} />
-            </div>
-          </div>
-          <div style={styles.kpiValue}>{stats.total}</div>
-          <div style={styles.kpiSub}>All subscription records</div>
+          <div style={styles.kpiSub}>Canceled or expired rows</div>
         </div>
       </div>
 
@@ -414,6 +415,9 @@ export default function SubscriptionsPage() {
                 <option value="">All Statuses</option>
                 <option value="active">Active</option>
                 <option value="trialing">In Trial</option>
+                <option value="grace_period">Grace Period</option>
+                <option value="past_due">Past Due</option>
+                <option value="back_office">Back Office</option>
                 <option value="canceled">Canceled</option>
                 <option value="expired">Expired</option>
               </select>
@@ -504,7 +508,24 @@ export default function SubscriptionsPage() {
                           <td>
                             {u ? (
                               <Link href={`/dashboard/users/${u.id}`} style={{ display: 'flex', flexDirection: 'column' }}>
-                                <span style={styles.userName}>{u.name || 'Unnamed User'}</span>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', flexWrap: 'wrap' }}>
+                                  <span style={styles.userName}>{u.name || 'Unnamed User'}</span>
+                                  {sub.is_back_office && (
+                                    <span
+                                      className="badge"
+                                      style={{
+                                        backgroundColor: '#EEF2FF',
+                                        color: '#4F46E5',
+                                        border: '1px solid #C7D2FE',
+                                        fontSize: '0.625rem',
+                                        padding: '1px 6px',
+                                        fontWeight: 700,
+                                      }}
+                                    >
+                                      BACK OFFICE
+                                    </span>
+                                  )}
+                                </div>
                                 <span style={styles.userEmail}>{u.email}</span>
                               </Link>
                             ) : (
@@ -523,9 +544,13 @@ export default function SubscriptionsPage() {
                             )}
                           </td>
                           <td>
-                            {isSubTrial && sub.status === 'active' ? (
+                            {sub.status === 'grace_period' ? (
+                              <span className="badge badge-warning">Grace Period</span>
+                            ) : sub.status === 'past_due' ? (
+                              <span className="badge badge-warning">Past Due</span>
+                            ) : isSubTrial && (sub.status === 'active' || sub.status === 'trialing') ? (
                               <span className="badge" style={{ backgroundColor: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A' }}>
-                                Pro Trial ({trialDays}d left)
+                                Pro Trial ({trialDays ?? '?'}d left)
                               </span>
                             ) : isSubTrial && sub.status === 'expired' ? (
                               <span className="badge badge-error">

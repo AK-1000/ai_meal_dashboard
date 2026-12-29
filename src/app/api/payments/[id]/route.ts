@@ -2,6 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withAdminAuth, logAdminAction } from '@/lib/auth-helpers';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 
+const ALLOWED_PAYMENT_STATUSES = new Set([
+  'succeeded',
+  'pending',
+  'failed',
+  'refunded',
+  'canceled',
+]);
+
 export const PATCH = withAdminAuth(async (req: NextRequest, admin) => {
   try {
     const paymentId = req.nextUrl.pathname.split('/').slice(-1)[0];
@@ -9,21 +17,30 @@ export const PATCH = withAdminAuth(async (req: NextRequest, admin) => {
       return NextResponse.json({ error: 'Payment ID is required' }, { status: 400 });
     }
 
-    const { status } = await req.json();
+    const body = await req.json();
+    const rawStatus = String(body?.status || '').toLowerCase().trim();
+    const normalizedStatus = rawStatus === 'success' ? 'succeeded' : rawStatus;
 
-    // Check payment_history first
+    if (!ALLOWED_PAYMENT_STATUSES.has(normalizedStatus)) {
+      return NextResponse.json(
+        { error: `Invalid payment status '${rawStatus}'. Allowed: ${Array.from(ALLOWED_PAYMENT_STATUSES).join(', ')}` },
+        { status: 400 }
+      );
+    }
+
+    // 1. Check payment_history first
     const { data: oldPayment } = await supabaseAdmin
       .from('payment_history')
-      .select('*')
+      .select('id, user_id, amount, currency, status, platform, store_order_id, provider_transaction_id, event_type, environment')
       .eq('id', paymentId)
       .maybeSingle();
 
     if (oldPayment) {
       const { data: payment, error } = await supabaseAdmin
         .from('payment_history')
-        .update({ status })
+        .update({ status: normalizedStatus })
         .eq('id', paymentId)
-        .select()
+        .select('id, user_id, amount, currency, status, platform, store_order_id, provider_transaction_id, event_type, environment')
         .single();
 
       if (error) throw error;
@@ -40,20 +57,20 @@ export const PATCH = withAdminAuth(async (req: NextRequest, admin) => {
       return NextResponse.json({ payment });
     }
 
-    // Check store_purchases (for Google Play Android IAP)
+    // 2. Legacy store_purchases fallback (never select or log purchase_token_encrypted!)
     const { data: oldStorePurchase } = await supabaseAdmin
       .from('store_purchases')
-      .select('*')
+      .select('id, user_id, provider, environment, product_id, base_plan_id, order_id, purchase_state')
       .eq('id', paymentId)
       .maybeSingle();
 
     if (oldStorePurchase) {
-      const mappedState = status === 'refunded' ? 'revoked' : status;
+      const mappedState = normalizedStatus === 'refunded' ? 'revoked' : normalizedStatus;
       const { data: storePurchase, error } = await supabaseAdmin
         .from('store_purchases')
         .update({ purchase_state: mappedState })
         .eq('id', paymentId)
-        .select()
+        .select('id, user_id, provider, environment, product_id, base_plan_id, order_id, purchase_state')
         .single();
 
       if (error) throw error;
@@ -75,4 +92,4 @@ export const PATCH = withAdminAuth(async (req: NextRequest, admin) => {
     console.error('Error updating payment:', err);
     return NextResponse.json({ error: err.message || 'Failed to update payment' }, { status: 500 });
   }
-});
+}, ['super_admin', 'content_manager']);

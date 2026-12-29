@@ -82,4 +82,4 @@ export const POST = withAdminAuth(async (req: NextRequest, admin) => {
     console.error('Error creating promo code:', err);
     return NextResponse.json({ error: err.message || 'Failed to create promo code' }, { status: 500 });
   }
-});
+}, ['super_admin', 'content_manager']);

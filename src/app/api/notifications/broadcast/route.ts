@@ -19,7 +19,9 @@ export const POST = withAdminAuth(async (req: NextRequest, currentAdmin) => {
       .not('firebase_token', 'is', null);
 
     if (tier) {
-      query = query.eq('subscription_tier', tier);
+      query = query
+        .eq('subscription_tier', tier)
+        .in('subscription_status', ['active', 'trialing', 'grace_period']);
     }
 
     if (platform) {
@@ -114,4 +116,4 @@ export const POST = withAdminAuth(async (req: NextRequest, currentAdmin) => {
     console.error('Error broadcasting notification:', err);
     return NextResponse.json({ error: err.message || 'Internal Server Error' }, { status: 500 });
   }
-});
+}, ['super_admin', 'content_manager']);

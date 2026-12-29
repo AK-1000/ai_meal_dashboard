@@ -39,7 +39,7 @@ export default function UserSubscriptionPage() {
   // Tier Change state
   const [selectedTier, setSelectedTier] = useState<'pro' | 'vip'>('pro');
   const [selectedCycle, setSelectedCycle] = useState<'monthly' | 'yearly'>('monthly');
-  const [selectedStatus, setSelectedStatus] = useState<'active' | 'trialing' | 'canceled' | 'expired'>('active');
+  const [selectedStatus, setSelectedStatus] = useState<'active' | 'trialing' | 'grace_period' | 'past_due' | 'canceled' | 'expired'>('active');
   const [customPlanEndDate, setCustomPlanEndDate] = useState('');
 
   useEffect(() => {
@@ -111,6 +111,15 @@ export default function UserSubscriptionPage() {
       if (res.ok && resData.success) {
         toast.success(successMsg);
         fetchSubscriptionData();
+      } else if (res.status === 409 && resData.code === 'STORE_OWNED_SUBSCRIPTION' && !payload.forceOverrideStore) {
+        const confirmed = window.confirm(
+          `⚠️ LIVE STORE SUBSCRIPTION WARNING\n\n${resData.error}\n\nOverriding will NOT cancel billing inside Apple App Store or Google Play. Do you still want to force this admin override?`
+        );
+        if (confirmed) {
+          setUpdating(false);
+          await handleAction({ ...payload, forceOverrideStore: true }, `${successMsg} (forced override)`);
+          return;
+        }
       } else {
         toast.error(resData.error || 'Failed to update subscription');
       }
@@ -498,6 +507,8 @@ export default function UserSubscriptionPage() {
                 >
                   <option value="active">Active</option>
                   <option value="trialing">Trialing</option>
+                  <option value="grace_period">Grace Period</option>
+                  <option value="past_due">Past Due</option>
                   <option value="canceled">Canceled</option>
                   <option value="expired">Expired</option>
                 </select>

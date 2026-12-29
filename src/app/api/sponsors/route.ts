@@ -13,7 +13,10 @@ export const GET = withAdminAuth(async (req: NextRequest) => {
     ] = await Promise.all([
       supabaseAdmin.from('sponsors').select('*').order('created_at', { ascending: false }),
       supabaseAdmin.from('referral_tracking').select('sponsor_id, payment_status, commission_amount, referral_type'),
-      supabaseAdmin.from('users').select('id, referred_by_sponsor_id, subscription_status, trial_status, trial_ends_at'),
+      supabaseAdmin
+        .from('users')
+        .select('id, referred_by_sponsor_id, subscription_status, trial_status, trial_ends_at')
+        .not('referred_by_sponsor_id', 'is', null),
       supabaseAdmin.from('promo_codes').select('id, sponsor_id, code, status, free_days, expires_at, never_expires, total_uses').order('created_at', { ascending: true })
     ]);
 
@@ -160,4 +163,4 @@ export const POST = withAdminAuth(async (req: NextRequest, admin) => {
     console.error('Error creating sponsor:', err);
     return NextResponse.json({ error: err.message || 'Failed to create sponsor' }, { status: 500 });
   }
-});
+}, ['super_admin', 'content_manager']);

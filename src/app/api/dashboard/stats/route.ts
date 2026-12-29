@@ -1,27 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { withAdminAuth } from '@/lib/auth-helpers';
 import { supabaseAdmin } from '@/lib/supabase-admin';
+import {
+  classifyUserBucket,
+  computeBucketStats,
+  isSandboxEmail,
+  isSandboxTransaction,
+} from '@/lib/billing-metrics';
 import { startOfMonth, subDays, format } from 'date-fns';
-
-const isSandboxEmail = (email?: string | null) => {
-  if (!email) return false;
-  const e = email.toLowerCase().trim();
-  return (
-    e.includes('mindmatrix') ||
-    e.includes('hero12') ||
-    e.includes('71630545') ||
-    e.includes('kassabb1996') || // ali.kassabb1996@gmail.com
-    e.includes('kassab.ai') ||
-    e.includes('elkhatib.work') ||
-    e.includes('ttest.com') ||
-    e.includes('testt.com') ||
-    e.includes('@test.') ||
-    e.includes('cloudtestlabaccounts') ||
-    e.includes('aimeal.internal') ||
-    e === 'trt@trt.com' ||
-    e.startsWith('test')
-  );
-};
 
 const PRODUCT_PRICES: Record<string, number> = {
   'com.aimeal.pro': 10.99,
@@ -35,10 +21,9 @@ const PRODUCT_PRICES: Record<string, number> = {
 const getAndroidPrice = (productId?: string | null, basePlanId?: string | null) => {
   if (basePlanId) {
     const b = basePlanId.toLowerCase();
-    if (b.includes('vip') && (b.includes('year') || b.includes('annual'))) return 125.91;
-    if (b.includes('vip')) return 14.99;
-    if (b.includes('pro') && (b.includes('year') || b.includes('annual'))) return 89.99;
-    if (b.includes('pro')) return 10.99;
+    if (b.includes('year') || b.includes('annual')) {
+      return (productId || '').toLowerCase().includes('vip') ? 125.91 : 89.99;
+    }
   }
   if (productId && PRODUCT_PRICES[productId]) {
     return PRODUCT_PRICES[productId];
@@ -46,67 +31,119 @@ const getAndroidPrice = (productId?: string | null, basePlanId?: string | null) 
   return 10.99;
 };
 
-export const GET = withAdminAuth(async (req: NextRequest) => {
+export const GET = withAdminAuth(async (_req: NextRequest) => {
   try {
-    // 1. Total users count
-    const { count: totalUsers, error: usersErr } = await supabaseAdmin
-      .from('users')
-      .select('*', { count: 'exact', head: true });
+    const firstOfCurrentMonth = startOfMonth(new Date()).toISOString();
+    const thirtyDaysAgo = subDays(new Date(), 30).toISOString();
+
+    const [
+      { data: allUsers, error: usersErr },
+      { data: allSubs, error: subsErr },
+      { data: plans },
+      { data: storePurchases },
+      { data: currentMonthPayments },
+      { data: latestUsers },
+      { data: phRecent },
+    ] = await Promise.all([
+      supabaseAdmin
+        .from('users')
+        .select(
+          'id, email, name, device_platform, subscription_tier, subscription_status, billing_cycle, plan_end_date, trial_status, trial_provider, trial_started_at, trial_ends_at, trial_redemption_id, current_subscription_id, account_origin, created_at'
+        ),
+      supabaseAdmin
+        .from('user_subscriptions')
+        .select(
+          'id, user_id, plan_id, status, billing_cycle, billing_provider, billing_mode, current_period_end, grace_period_ends_at'
+        ),
+      supabaseAdmin
+        .from('subscription_plans')
+        .select('id, name, price_monthly, price_yearly'),
+      supabaseAdmin
+        .from('store_purchases')
+        .select(
+          'id, user_id, provider, environment, product_id, base_plan_id, order_id, purchase_state, safe_metadata, created_at, users(email)'
+        )
+        .order('created_at', { ascending: false }),
+      supabaseAdmin
+        .from('payment_history')
+        .select(
+          'id, amount, currency, status, platform, environment, event_type, store_order_id, provider_transaction_id, store_purchase_id, areeba_transaction_id, metadata, created_at, users(email)'
+        )
+        .in('status', ['succeeded', 'success'])
+        .gte('created_at', firstOfCurrentMonth),
+      supabaseAdmin
+        .from('users')
+        .select(
+          'id, email, name, subscription_tier, subscription_status, trial_status, trial_ends_at, trial_provider, plan_end_date, current_subscription_id, account_origin, created_at'
+        )
+        .order('created_at', { ascending: false })
+        .limit(5),
+      supabaseAdmin
+        .from('payment_history')
+        .select(
+          'id, amount, currency, status, platform, environment, event_type, store_order_id, provider_transaction_id, store_purchase_id, metadata, created_at, users(email)'
+        )
+        .order('created_at', { ascending: false })
+        .limit(10),
+    ]);
 
     if (usersErr) throw usersErr;
-
-    // 2. Active subscribers (users table has subscription_status = 'active')
-    const { count: activeSubs, error: subsErr } = await supabaseAdmin
-      .from('users')
-      .select('*', { count: 'exact', head: true })
-      .eq('subscription_status', 'active');
-
     if (subsErr) throw subsErr;
 
-    // 3. Current month revenue (sum of production payments in current month)
-    const firstOfCurrentMonth = startOfMonth(new Date()).toISOString();
-    
-    // 3a. payment_history (iOS & Areeba Gateway)
-    const { data: currentMonthPayments } = await supabaseAdmin
-      .from('payment_history')
-      .select('amount, status, areeba_transaction_id, users (email)')
-      .eq('status', 'success')
-      .gte('created_at', firstOfCurrentMonth);
+    const subsById = new Map<string, any>();
+    (allSubs || []).forEach((s) => subsById.set(s.id, s));
 
-    let currentMonthRevenue = 0;
-    (currentMonthPayments || []).forEach((p: any) => {
-      const email = p.users?.email || '';
-      const isTest = isSandboxEmail(email) || p.areeba_transaction_id === '1';
-      if (!isTest) {
-        currentMonthRevenue += Number(p.amount) || 0;
+    const planMap = new Map<string, any>();
+    (plans || []).forEach((p) => planMap.set(p.id, p));
+
+    const storeEnvByUserId = new Map<string, string>();
+    (storePurchases || []).forEach((sp: any) => {
+      if (sp.user_id && !storeEnvByUserId.has(sp.user_id)) {
+        storeEnvByUserId.set(sp.user_id, sp.environment || 'production');
       }
     });
 
-    // 3b. store_purchases (Google Play Android IAP)
-    const { data: currentMonthStorePurchases } = await supabaseAdmin
-      .from('store_purchases')
-      .select('product_id, base_plan_id, purchase_state, users (email)')
-      .gte('created_at', firstOfCurrentMonth);
+    // 1. Canonical 5-Bucket Funnel & Real MRR (100% consistent with Users & Subscriptions)
+    const buckets = computeBucketStats(
+      allUsers || [],
+      subsById,
+      planMap,
+      storeEnvByUserId
+    );
 
-    (currentMonthStorePurchases || []).forEach((s: any) => {
-      const email = s.users?.email || '';
+    // 2. Current Month Production Revenue (deduplicated between payment_history and legacy store_purchases)
+    let currentMonthRevenue = 0;
+    const seenOrderIds = new Set<string>();
+    const seenStorePurchaseIds = new Set<string>();
+
+    (currentMonthPayments || []).forEach((p: any) => {
+      if (p.store_order_id) seenOrderIds.add(String(p.store_order_id));
+      if (p.provider_transaction_id) seenOrderIds.add(String(p.provider_transaction_id));
+      if (p.store_purchase_id) seenStorePurchaseIds.add(String(p.store_purchase_id));
+      if (String(p.event_type || '').toLowerCase() === 'trial_start') return;
+      if (isSandboxTransaction(p, p.users?.email)) return;
+      currentMonthRevenue += Number(p.amount) || 0;
+    });
+
+    // Fallback for any production Google Play store_purchases not yet mirrored in payment_history
+    (storePurchases || []).forEach((s: any) => {
+      if (!s.created_at || s.created_at < firstOfCurrentMonth) return;
+      if (seenStorePurchaseIds.has(String(s.id))) return;
+      if (s.order_id && seenOrderIds.has(String(s.order_id))) return;
+      if (isSandboxTransaction(s, s.users?.email)) return;
       const state = String(s.purchase_state || '').toLowerCase();
-      // 0 = purchased / active / expired
-      const isSuccess = state === '0' || state === 'purchased' || state === 'expired' || state === 'active';
-      if (isSuccess && !isSandboxEmail(email)) {
+      const isPaidState =
+        state === '0' || state === 'purchased' || state === 'active' || state === 'expired';
+      if (isPaidState) {
         currentMonthRevenue += getAndroidPrice(s.product_id, s.base_plan_id);
       }
     });
 
-    // 4. Platform Split (from users table device_platform)
-    const { data: platformData, error: platformErr } = await supabaseAdmin
-      .from('users')
-      .select('device_platform');
+    currentMonthRevenue = Number(currentMonthRevenue.toFixed(2));
 
-    if (platformErr) throw platformErr;
-
+    // 3. Platform Split
     const platformCounts: Record<string, number> = { ios: 0, android: 0, other: 0 };
-    platformData?.forEach(u => {
+    (allUsers || []).forEach((u: any) => {
       const platform = (u.device_platform || 'other').toLowerCase();
       if (platform === 'ios') platformCounts.ios++;
       else if (platform === 'android') platformCounts.android++;
@@ -119,60 +156,24 @@ export const GET = withAdminAuth(async (req: NextRequest) => {
       { name: 'Other', value: platformCounts.other },
     ];
 
-    // 5. Subscription Tier Split (Pro Trial vs Normal Pro vs VIP)
-    const { data: tierData, error: tierErr } = await supabaseAdmin
-      .from('users')
-      .select('subscription_tier, subscription_status, trial_status');
-
-    if (tierErr) throw tierErr;
-
-    const tierCounts = { proTrial: 0, proPaid: 0, vip: 0 };
-    tierData?.forEach(u => {
-      const tier = (u.subscription_tier || 'pro').toLowerCase();
-      if (tier.includes('vip')) {
-        tierCounts.vip++;
-      } else {
-        const isTrial = 
-          u.trial_status === 'active' || 
-          u.trial_status === 'expired' || 
-          u.subscription_status === 'trialing' || 
-          (u.subscription_status === 'expired' && u.trial_status !== 'converted');
-        
-        if (isTrial && u.subscription_status !== 'active') {
-          tierCounts.proTrial++;
-        } else if (u.subscription_status === 'active' && u.trial_status === 'active') {
-          tierCounts.proTrial++;
-        } else {
-          tierCounts.proPaid++;
-        }
-      }
-    });
-
+    // 4. Canonical Funnel / Tier Split
     const tierSplit = [
-      { name: 'Pro Trial', value: tierCounts.proTrial },
-      { name: 'Pro (Paid)', value: tierCounts.proPaid },
-      { name: 'VIP', value: tierCounts.vip },
-    ];
+      { name: 'Active Paying (Pro)', value: buckets.active_paid_pro },
+      { name: 'Active Paying (VIP)', value: buckets.active_paid_vip },
+      { name: 'Active Trial', value: buckets.active_trial },
+      { name: 'Trial Churned', value: buckets.trial_churned },
+      { name: 'Signed Up Only', value: buckets.signed_up_only },
+      { name: 'Back Office', value: buckets.back_office },
+    ].filter((d) => d.value > 0);
 
-    // 6. Growth over last 30 days
-    const thirtyDaysAgo = subDays(new Date(), 30).toISOString();
-    const { data: recentSignups, error: growthErr } = await supabaseAdmin
-      .from('users')
-      .select('created_at')
-      .gte('created_at', thirtyDaysAgo)
-      .order('created_at', { ascending: true });
-
-    if (growthErr) throw growthErr;
-
-    // Aggregate signups by day
+    // 5. Growth over last 30 days
     const signupTrendMap = new Map<string, number>();
     for (let i = 29; i >= 0; i--) {
-      const dateStr = format(subDays(new Date(), i), 'yyyy-MM-dd');
-      signupTrendMap.set(dateStr, 0);
+      signupTrendMap.set(format(subDays(new Date(), i), 'yyyy-MM-dd'), 0);
     }
 
-    recentSignups?.forEach(u => {
-      if (u.created_at) {
+    (allUsers || []).forEach((u: any) => {
+      if (u.created_at && u.created_at >= thirtyDaysAgo) {
         const dateStr = format(new Date(u.created_at), 'yyyy-MM-dd');
         if (signupTrendMap.has(dateStr)) {
           signupTrendMap.set(dateStr, signupTrendMap.get(dateStr)! + 1);
@@ -182,71 +183,62 @@ export const GET = withAdminAuth(async (req: NextRequest) => {
 
     const signupTrend = Array.from(signupTrendMap.entries()).map(([date, count]) => ({
       date: format(new Date(date), 'MMM dd'),
-      Signups: count
+      Signups: count,
     }));
 
-    // 7. Recent signups
-    const { data: latestUsers } = await supabaseAdmin
-      .from('users')
-      .select('id, email, name, subscription_tier, subscription_status, trial_status, created_at')
-      .order('created_at', { ascending: false })
-      .limit(5);
+    // 6. Recent Signups with canonical bucket tag
+    const decoratedRecentUsers = (latestUsers || []).map((u: any) => {
+      const activeSub = u.current_subscription_id
+        ? subsById.get(u.current_subscription_id)
+        : null;
+      const bucket = classifyUserBucket(u, activeSub);
+      return {
+        ...u,
+        bucket,
+        is_back_office: bucket === 'back_office',
+      };
+    });
 
-    // 8. Recent payments (unified payment_history + store_purchases)
-    const { data: phRecent } = await supabaseAdmin
-      .from('payment_history')
-      .select('id, amount, currency, status, platform, created_at, users (email)')
-      .order('created_at', { ascending: false })
-      .limit(5);
-
-    const { data: spRecent } = await supabaseAdmin
-      .from('store_purchases')
-      .select('id, product_id, base_plan_id, purchase_state, created_at, users (email)')
-      .order('created_at', { ascending: false })
-      .limit(5);
-
-    const normalizedPhRecent = (phRecent || []).map((p: any) => ({
+    // 7. Recent Production Payments (fallback to all if none)
+    const recentPhNormalized = (phRecent || []).map((p: any) => ({
       id: p.id,
       amount: Number(p.amount) || 0,
       currency: p.currency || 'USD',
-      status: p.status || 'success',
-      platform: p.platform || 'ios',
+      status: String(p.status || 'succeeded').toLowerCase(),
+      platform: p.metadata?.provider || p.platform || 'ios',
+      event_type: p.event_type || null,
+      order_id: p.store_order_id || p.provider_transaction_id || null,
+      is_sandbox: isSandboxTransaction(p, p.users?.email),
       created_at: p.created_at,
       users: p.users,
     }));
 
-    const normalizedSpRecent = (spRecent || []).map((s: any) => ({
-      id: s.id,
-      amount: getAndroidPrice(s.product_id, s.base_plan_id),
-      currency: 'USD',
-      status: (String(s.purchase_state) === '0' || s.purchase_state === 'expired') ? 'success' : 'completed',
-      platform: 'google_play',
-      created_at: s.created_at,
-      users: s.users,
-    }));
-
-    const combinedRecentPayments = [...normalizedPhRecent, ...normalizedSpRecent]
-      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-      .slice(0, 5);
+    const prodRecent = recentPhNormalized.filter((p) => !p.is_sandbox);
+    const combinedRecentPayments = (prodRecent.length > 0 ? prodRecent : recentPhNormalized).slice(0, 5);
 
     return NextResponse.json({
       stats: {
-        totalUsers: totalUsers || 0,
-        activeSubs: activeSubs || 0,
+        totalUsers: buckets.total,
+        activeSubs: buckets.active_paying,
         currentMonthRevenue,
+        realMrr: buckets.real_mrr,
+        buckets,
       },
       charts: {
         platformSplit,
         tierSplit,
-        signupTrend
+        signupTrend,
       },
       recentActivity: {
-        users: latestUsers || [],
-        payments: combinedRecentPayments
-      }
+        users: decoratedRecentUsers,
+        payments: combinedRecentPayments,
+      },
     });
   } catch (err: any) {
     console.error('Error fetching dashboard stats:', err);
-    return NextResponse.json({ error: err.message || 'Internal Server Error' }, { status: 500 });
+    return NextResponse.json(
+      { error: err.message || 'Internal Server Error' },
+      { status: 500 }
+    );
   }
 });

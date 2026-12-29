@@ -1,14 +1,15 @@
 'use client';
 
 import React, { useEffect, useState, useCallback } from 'react';
-import { Search, FileText, ShieldAlert, ChevronLeft, ChevronRight, Eye, ShieldCheck, RefreshCw } from 'lucide-react';
+import { Search, FileText, ShieldAlert, ChevronLeft, ChevronRight, Eye, ShieldCheck, RefreshCw, Activity } from 'lucide-react';
 import { toast } from 'sonner';
 import { createClient } from '@/lib/supabase-browser';
 
 export default function LogsPage() {
-  const [logType, setLogType] = useState<'app' | 'audit'>('app');
+  const [logType, setLogType] = useState<'app' | 'audit' | 'billing'>('app');
   const [loading, setLoading] = useState(true);
   const [logs, setLogs] = useState<any[]>([]);
+  const [billingHealth, setBillingHealth] = useState<any>(null);
   
   // App log filters
   const [search, setSearch] = useState('');
@@ -29,6 +30,19 @@ export default function LogsPage() {
       const supabase = createClient();
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return;
+
+      if (logType === 'billing') {
+        const res = await fetch('/api/billing/health?limit=40', {
+          headers: { 'Authorization': `Bearer ${session.access_token}` }
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setBillingHealth(data.health || null);
+        } else {
+          toast.error('Failed to load billing sync health.');
+        }
+        return;
+      }
 
       let url = '';
       if (logType === 'app') {
@@ -120,6 +134,13 @@ export default function LogsPage() {
           <ShieldCheck size={16} />
           <span>Admin Audit Trail</span>
         </button>
+        <button
+          style={{ ...styles.toggleBtn, ...(logType === 'billing' ? styles.toggleBtnActive : {}) }}
+          onClick={() => { setLogType('billing'); setPage(1); }}
+        >
+          <Activity size={16} />
+          <span>Billing Sync &amp; Webhooks</span>
+        </button>
       </div>
 
       {/* Filters (App Logs only) */}
@@ -194,11 +215,183 @@ export default function LogsPage() {
         </div>
       )}
 
-      {/* Logs Table */}
+      {/* Logs Table or Billing Health View */}
       {loading ? (
         <div style={styles.loadingContainer}>
           <div style={styles.spinner}></div>
-          <p>Fetching logs...</p>
+          <p>{logType === 'billing' ? 'Checking billing sync & webhook health...' : 'Fetching logs...'}</p>
+        </div>
+      ) : logType === 'billing' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+          {/* Drift & Store Health Summary */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+            <div
+              className="card"
+              style={{
+                padding: '1.25rem',
+                borderLeft: `4px solid ${(billingHealth?.drift_count || 0) === 0 ? '#16A34A' : '#DC2626'}`,
+              }}
+            >
+              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>
+                Users &harr; Subscriptions Drift
+              </div>
+              <div
+                style={{
+                  fontSize: '1.75rem',
+                  fontWeight: 800,
+                  marginTop: '0.25rem',
+                  color: (billingHealth?.drift_count || 0) === 0 ? '#16A34A' : '#DC2626',
+                }}
+              >
+                {billingHealth?.drift_count ?? 0}
+              </div>
+              <div style={{ fontSize: '0.75rem', color: '#64748B' }}>
+                {(billingHealth?.drift_count || 0) === 0
+                  ? 'All user projections are 100% synced'
+                  : 'Mismatched status or end_date detected'}
+              </div>
+            </div>
+
+            <div className="card" style={{ padding: '1.25rem' }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>
+                Store Webhooks Logged
+              </div>
+              <div style={{ fontSize: '1.75rem', fontWeight: 800, marginTop: '0.25rem', color: '#0F172A' }}>
+                {(billingHealth?.provider_events || []).length}
+              </div>
+              <div style={{ fontSize: '0.75rem', color: '#64748B' }}>
+                Latest Apple ASSN v2 &amp; Google RTDN events
+              </div>
+            </div>
+
+            <div className="card" style={{ padding: '1.25rem' }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>
+                Lifecycle Transitions
+              </div>
+              <div style={{ fontSize: '1.75rem', fontWeight: 800, marginTop: '0.25rem', color: '#0F172A' }}>
+                {(billingHealth?.subscription_events || []).length}
+              </div>
+              <div style={{ fontSize: '0.75rem', color: '#64748B' }}>
+                Recent subscription state transitions
+              </div>
+            </div>
+          </div>
+
+          {billingHealth?.warning && (
+            <div className="card" style={{ padding: '1rem', backgroundColor: '#FFFBEB', border: '1px solid #FDE68A', color: '#92400E', fontSize: '0.85rem' }}>
+              Note: {billingHealth.warning}
+            </div>
+          )}
+
+          {/* Store Purchases Breakdown */}
+          {(billingHealth?.store_summary || []).length > 0 && (
+            <div className="card" style={{ padding: '1.25rem' }}>
+              <h3 className="title-medium" style={{ marginBottom: '0.75rem' }}>Store Purchases Breakdown</h3>
+              <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
+                {(billingHealth.store_summary || []).map((row: any, idx: number) => (
+                  <div
+                    key={idx}
+                    style={{
+                      padding: '0.5rem 0.875rem',
+                      borderRadius: '8px',
+                      backgroundColor: '#F8FAFC',
+                      border: '1px solid #E2E8F0',
+                      fontSize: '0.8rem',
+                    }}
+                  >
+                    <strong style={{ textTransform: 'uppercase' }}>{row.provider}</strong>{' '}
+                    <span style={{ color: '#64748B' }}>({row.environment})</span> &bull;{' '}
+                    <span>{row.purchase_state}</span>: <strong>{row.count}</strong>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Recent Store Webhooks Table */}
+          <div className="card" style={{ padding: '1.25rem' }}>
+            <h3 className="title-medium" style={{ marginBottom: '1rem' }}>Recent Store Webhooks (Apple &amp; Google)</h3>
+            <div className="table-container">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>Received</th>
+                    <th>Provider</th>
+                    <th>Event Type</th>
+                    <th>Status</th>
+                    <th>Event ID</th>
+                    <th>Error</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(billingHealth?.provider_events || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-secondary)' }}>
+                        No store webhook events recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    (billingHealth.provider_events || []).map((ev: any) => (
+                      <tr key={ev.id}>
+                        <td>{ev.received_at ? new Date(ev.received_at).toLocaleString() : '—'}</td>
+                        <td><span className="badge badge-info" style={{ textTransform: 'uppercase' }}>{ev.provider}</span></td>
+                        <td><strong>{ev.event_type}</strong></td>
+                        <td>
+                          <span className={`badge ${
+                            ev.processing_status === 'processed' ? 'badge-success' :
+                            ev.processing_status === 'failed' ? 'badge-error' : 'badge-warning'
+                          }`}>
+                            {ev.processing_status}
+                          </span>
+                        </td>
+                        <td style={{ fontFamily: 'monospace', fontSize: '0.75rem' }}>{String(ev.provider_event_id || '').slice(0, 24)}</td>
+                        <td style={{ color: '#DC2626', fontSize: '0.75rem', maxWidth: '240px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {ev.processing_error || '—'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Recent Subscription Transitions Table */}
+          <div className="card" style={{ padding: '1.25rem' }}>
+            <h3 className="title-medium" style={{ marginBottom: '1rem' }}>Recent Subscription Lifecycle Events</h3>
+            <div className="table-container">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>User</th>
+                    <th>Event Type</th>
+                    <th>Details</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(billingHealth?.subscription_events || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={4} style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-secondary)' }}>
+                        No subscription lifecycle events recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    (billingHealth.subscription_events || []).map((ev: any) => (
+                      <tr key={ev.id}>
+                        <td>{ev.effective_at ? new Date(ev.effective_at).toLocaleString() : '—'}</td>
+                        <td>{ev.user_email || <span style={{ color: '#94A3B8' }}>—</span>}</td>
+                        <td><span className="badge badge-info">{ev.event_type}</span></td>
+                        <td style={{ fontFamily: 'monospace', fontSize: '0.72rem', maxWidth: '380px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {ev.metadata ? JSON.stringify(ev.metadata) : '—'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       ) : (
         <>

@@ -715,11 +715,44 @@ function PaymentsPageContent() {
                         )}
                       </td>
                       <td>
-                        <span style={{ fontFamily: 'monospace', fontSize: '0.75rem', color: '#475569' }}>
-                          {p.order_id 
-                            ? safeSlice(p.order_id, 18) 
-                            : safeSlice(p.apple_transaction_id || p.areeba_order_id || p.id, 16)}
-                        </span>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                          <span style={{ fontFamily: 'monospace', fontSize: '0.75rem', color: '#475569' }}>
+                            {p.order_id 
+                              ? safeSlice(p.order_id, 24) 
+                              : safeSlice(p.apple_transaction_id || p.areeba_order_id || p.id, 16)}
+                          </span>
+                          {p.event_type && (
+                            <span
+                              style={{
+                                display: 'inline-block',
+                                width: 'fit-content',
+                                fontSize: '0.65rem',
+                                fontWeight: 700,
+                                textTransform: 'uppercase',
+                                padding: '1px 6px',
+                                borderRadius: '4px',
+                                backgroundColor:
+                                  p.event_type === 'renewal'
+                                    ? '#ECFDF5'
+                                    : p.event_type === 'upgrade'
+                                      ? '#EEF2FF'
+                                      : p.event_type === 'trial_start'
+                                        ? '#FEF3C7'
+                                        : '#F1F5F9',
+                                color:
+                                  p.event_type === 'renewal'
+                                    ? '#047857'
+                                    : p.event_type === 'upgrade'
+                                      ? '#4338CA'
+                                      : p.event_type === 'trial_start'
+                                        ? '#B45309'
+                                        : '#475569',
+                              }}
+                            >
+                              {String(p.event_type).replace(/_/g, ' ')}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td>
                         {p.promo_codes && !Array.isArray(p.promo_codes) ? (

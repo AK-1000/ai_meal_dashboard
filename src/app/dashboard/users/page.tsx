@@ -30,15 +30,18 @@ export default function UsersPage() {
   const [search, setSearch] = useState('');
   const [tier, setTier] = useState('');
   const [status, setStatus] = useState('');
-  const [tab, setTab] = useState<'all' | 'trial' | 'converted' | 'cancelled_trial' | 'paid'>('all');
+  const [tab, setTab] = useState<
+    'all' | 'active_paying' | 'active_trial' | 'trial_churned' | 'signed_up_only' | 'back_office'
+  >('all');
 
-  // Funnel analytics
+  // 5-Bucket Funnel analytics (identical to Overview & Subscriptions)
   const [funnelCounts, setFunnelCounts] = useState({
     total: 0,
-    trial: 0,
-    converted: 0,
-    cancelled: 0,
-    paid: 0,
+    active_paying: 0,
+    active_trial: 0,
+    trial_churned: 0,
+    signed_up_only: 0,
+    back_office: 0,
   });
 
   // Pagination state
@@ -101,7 +104,9 @@ export default function UsersPage() {
     fetchUsers();
   };
 
-  const handleTabChange = (newTab: 'all' | 'trial' | 'converted' | 'cancelled_trial' | 'paid') => {
+  const handleTabChange = (
+    newTab: 'all' | 'active_paying' | 'active_trial' | 'trial_churned' | 'signed_up_only' | 'back_office'
+  ) => {
     setTab(newTab);
     setPage(1);
   };
@@ -187,15 +192,11 @@ export default function UsersPage() {
         </Link>
       </div>
 
-      {/* Trial Funnel KPI Grid */}
-      <div style={styles.kpiGrid}>
-        {/* Total Users */}
-        <div 
+      {/* 5-Bucket Funnel KPI Grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: '0.875rem' }}>
+        <div
           onClick={() => handleTabChange('all')}
-          style={{
-            ...styles.kpiCard,
-            ...(tab === 'all' ? styles.kpiCardActive : {})
-          }}
+          style={{ ...styles.kpiCard, ...(tab === 'all' ? styles.kpiCardActive : {}) }}
         >
           <div style={styles.kpiHeader}>
             <span style={styles.kpiTitle}>All Users</span>
@@ -204,129 +205,101 @@ export default function UsersPage() {
             </div>
           </div>
           <div style={styles.kpiValue}>{funnelCounts.total}</div>
-          <div style={styles.kpiSub}>Total registered accounts</div>
+          <div style={styles.kpiSub}>All registered accounts</div>
         </div>
 
-        {/* Active Pro Trials */}
-        <div 
-          onClick={() => handleTabChange('trial')}
-          style={{
-            ...styles.kpiCard,
-            ...(tab === 'trial' ? styles.kpiCardActive : {})
-          }}
+        <div
+          onClick={() => handleTabChange('active_paying')}
+          style={{ ...styles.kpiCard, ...(tab === 'active_paying' ? styles.kpiCardActive : {}) }}
         >
           <div style={styles.kpiHeader}>
-            <span style={styles.kpiTitle}>In Pro Trial</span>
-            <div style={{ ...styles.kpiIcon, backgroundColor: 'rgba(255, 152, 0, 0.1)', color: '#FF9800' }}>
-              <Clock size={18} />
-            </div>
-          </div>
-          <div style={{ ...styles.kpiValue, color: '#D97706' }}>{funnelCounts.trial}</div>
-          <div style={styles.kpiSub}>Currently evaluating Pro</div>
-        </div>
-
-        {/* Converted After Trial */}
-        <div 
-          onClick={() => handleTabChange('converted')}
-          style={{
-            ...styles.kpiCard,
-            ...(tab === 'converted' ? styles.kpiCardActive : {})
-          }}
-        >
-          <div style={styles.kpiHeader}>
-            <span style={styles.kpiTitle}>Converted After Trial</span>
-            <div style={{ ...styles.kpiIcon, backgroundColor: 'rgba(76, 175, 80, 0.1)', color: '#4CAF50' }}>
-              <TrendingUp size={18} />
-            </div>
-          </div>
-          <div style={{ ...styles.kpiValue, color: '#16A34A' }}>{funnelCounts.converted}</div>
-          <div style={styles.kpiSub}>Paid subscribers post-trial</div>
-        </div>
-
-        {/* Cancelled / Expired Trials */}
-        <div 
-          onClick={() => handleTabChange('cancelled_trial')}
-          style={{
-            ...styles.kpiCard,
-            ...(tab === 'cancelled_trial' ? styles.kpiCardActive : {})
-          }}
-        >
-          <div style={styles.kpiHeader}>
-            <span style={styles.kpiTitle}>Cancelled / Expired Trial</span>
-            <div style={{ ...styles.kpiIcon, backgroundColor: 'rgba(239, 68, 68, 0.1)', color: '#EF4444' }}>
-              <AlertTriangle size={18} />
-            </div>
-          </div>
-          <div style={{ ...styles.kpiValue, color: '#DC2626' }}>{funnelCounts.cancelled}</div>
-          <div style={styles.kpiSub}>Did not renew after trial</div>
-        </div>
-
-        {/* Active Paid Subscribers */}
-        <div 
-          onClick={() => handleTabChange('paid')}
-          style={{
-            ...styles.kpiCard,
-            ...(tab === 'paid' ? styles.kpiCardActive : {})
-          }}
-        >
-          <div style={styles.kpiHeader}>
-            <span style={styles.kpiTitle}>Paid Subscribers</span>
+            <span style={styles.kpiTitle}>Active Paying</span>
             <div style={{ ...styles.kpiIcon, backgroundColor: 'rgba(16, 185, 129, 0.1)', color: '#10B981' }}>
               <CreditCard size={18} />
             </div>
           </div>
-          <div style={{ ...styles.kpiValue, color: '#059669' }}>{funnelCounts.paid}</div>
-          <div style={styles.kpiSub}>Total active paying users</div>
+          <div style={{ ...styles.kpiValue, color: '#059669' }}>{funnelCounts.active_paying}</div>
+          <div style={styles.kpiSub}>Paid store / prepaid</div>
+        </div>
+
+        <div
+          onClick={() => handleTabChange('active_trial')}
+          style={{ ...styles.kpiCard, ...(tab === 'active_trial' ? styles.kpiCardActive : {}) }}
+        >
+          <div style={styles.kpiHeader}>
+            <span style={styles.kpiTitle}>Active Trial</span>
+            <div style={{ ...styles.kpiIcon, backgroundColor: 'rgba(255, 152, 0, 0.1)', color: '#FF9800' }}>
+              <Clock size={18} />
+            </div>
+          </div>
+          <div style={{ ...styles.kpiValue, color: '#D97706' }}>{funnelCounts.active_trial}</div>
+          <div style={styles.kpiSub}>In 7-day Pro Trial</div>
+        </div>
+
+        <div
+          onClick={() => handleTabChange('trial_churned')}
+          style={{ ...styles.kpiCard, ...(tab === 'trial_churned' ? styles.kpiCardActive : {}) }}
+        >
+          <div style={styles.kpiHeader}>
+            <span style={styles.kpiTitle}>Trial Churned</span>
+            <div style={{ ...styles.kpiIcon, backgroundColor: 'rgba(239, 68, 68, 0.1)', color: '#EF4444' }}>
+              <AlertTriangle size={18} />
+            </div>
+          </div>
+          <div style={{ ...styles.kpiValue, color: '#DC2626' }}>{funnelCounts.trial_churned}</div>
+          <div style={styles.kpiSub}>Expired / canceled</div>
+        </div>
+
+        <div
+          onClick={() => handleTabChange('signed_up_only')}
+          style={{ ...styles.kpiCard, ...(tab === 'signed_up_only' ? styles.kpiCardActive : {}) }}
+        >
+          <div style={styles.kpiHeader}>
+            <span style={styles.kpiTitle}>Signed Up Only</span>
+            <div style={{ ...styles.kpiIcon, backgroundColor: 'rgba(100, 116, 139, 0.1)', color: '#475569' }}>
+              <TrendingUp size={18} />
+            </div>
+          </div>
+          <div style={{ ...styles.kpiValue, color: '#475569' }}>{funnelCounts.signed_up_only}</div>
+          <div style={styles.kpiSub}>Never started plan</div>
+        </div>
+
+        <div
+          onClick={() => handleTabChange('back_office')}
+          style={{ ...styles.kpiCard, ...(tab === 'back_office' ? styles.kpiCardActive : {}) }}
+        >
+          <div style={styles.kpiHeader}>
+            <span style={styles.kpiTitle}>Back Office</span>
+            <div style={{ ...styles.kpiIcon, backgroundColor: 'rgba(99, 102, 241, 0.1)', color: '#6366F1' }}>
+              <Sparkles size={18} />
+            </div>
+          </div>
+          <div style={{ ...styles.kpiValue, color: '#4F46E5' }}>{funnelCounts.back_office}</div>
+          <div style={styles.kpiSub}>Admin / comp (excl. MRR)</div>
         </div>
       </div>
 
-      {/* Funnel Navigation Tabs */}
+      {/* 5-Bucket Funnel Navigation Tabs */}
       <div style={styles.tabsContainer}>
-        <button
-          onClick={() => handleTabChange('all')}
-          style={{
-            ...styles.tabBtn,
-            ...(tab === 'all' ? styles.tabBtnActive : {})
-          }}
-        >
-          All Users ({funnelCounts.total})
-        </button>
-        <button
-          onClick={() => handleTabChange('trial')}
-          style={{
-            ...styles.tabBtn,
-            ...(tab === 'trial' ? styles.tabBtnActive : {})
-          }}
-        >
-          In Pro Trial ({funnelCounts.trial})
-        </button>
-        <button
-          onClick={() => handleTabChange('converted')}
-          style={{
-            ...styles.tabBtn,
-            ...(tab === 'converted' ? styles.tabBtnActive : {})
-          }}
-        >
-          Converted After Trial ({funnelCounts.converted})
-        </button>
-        <button
-          onClick={() => handleTabChange('cancelled_trial')}
-          style={{
-            ...styles.tabBtn,
-            ...(tab === 'cancelled_trial' ? styles.tabBtnActive : {})
-          }}
-        >
-          Cancelled / Expired Trials ({funnelCounts.cancelled})
-        </button>
-        <button
-          onClick={() => handleTabChange('paid')}
-          style={{
-            ...styles.tabBtn,
-            ...(tab === 'paid' ? styles.tabBtnActive : {})
-          }}
-        >
-          Paid Subscribers ({funnelCounts.paid})
-        </button>
+        {[
+          { key: 'all', label: `All (${funnelCounts.total})` },
+          { key: 'active_paying', label: `Active Paying (${funnelCounts.active_paying})` },
+          { key: 'active_trial', label: `Active Trial (${funnelCounts.active_trial})` },
+          { key: 'trial_churned', label: `Trial Churned (${funnelCounts.trial_churned})` },
+          { key: 'signed_up_only', label: `Signed Up Only (${funnelCounts.signed_up_only})` },
+          { key: 'back_office', label: `Back Office (${funnelCounts.back_office})` },
+        ].map((item) => (
+          <button
+            key={item.key}
+            onClick={() => handleTabChange(item.key as any)}
+            style={{
+              ...styles.tabBtn,
+              ...(tab === item.key ? styles.tabBtnActive : {})
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
 
       {/* Filter Toolbar */}
@@ -368,8 +341,11 @@ export default function UsersPage() {
             <option value="">All Statuses</option>
             <option value="active">Active</option>
             <option value="trialing">In Trial</option>
+            <option value="grace_period">Grace Period</option>
+            <option value="past_due">Past Due</option>
             <option value="expired">Expired</option>
             <option value="canceled">Canceled</option>
+            <option value="unpaid">Unpaid</option>
           </select>
         </div>
       </div>
@@ -404,11 +380,11 @@ export default function UsersPage() {
               ) : (
                 users.map((u) => {
                   const isVip = u.subscription_tier?.toLowerCase() === 'vip';
-                  const isTrialActive = !isVip && (u.trial_status === 'active' || u.subscription_status === 'trialing') 
-                    && (!u.trial_ends_at || new Date(u.trial_ends_at).getTime() > Date.now());
-                  const isCancelledTrial = !isVip && u.subscription_status !== 'active';
-                  const isConverted = u.subscription_status === 'active' && u.trial_status === 'converted';
-                  
+                  const bucket = u.bucket || 'signed_up_only';
+                  const isBackOffice = u.is_back_office || bucket === 'back_office';
+                  const isTrialActive = bucket === 'active_trial';
+                  const isGrace = String(u.subscription_status || '').toLowerCase() === 'grace_period';
+
                   let daysLeft = null;
                   if (isTrialActive && u.trial_ends_at) {
                     daysLeft = Math.max(0, Math.ceil((new Date(u.trial_ends_at).getTime() - Date.now()) / (1000 * 60 * 60 * 24)));
@@ -426,15 +402,34 @@ export default function UsersPage() {
                             )}
                           </div>
                           <div>
-                            <div style={styles.userName}>{u.name || 'Unnamed User'}</div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', flexWrap: 'wrap' }}>
+                              <span style={styles.userName}>{u.name || 'Unnamed User'}</span>
+                              {isBackOffice && (
+                                <span
+                                  className="badge"
+                                  style={{
+                                    backgroundColor: '#EEF2FF',
+                                    color: '#4F46E5',
+                                    border: '1px solid #C7D2FE',
+                                    fontSize: '0.625rem',
+                                    padding: '1px 6px',
+                                    fontWeight: 700,
+                                  }}
+                                >
+                                  BACK OFFICE
+                                </span>
+                              )}
+                            </div>
                             <div style={styles.userEmail}>{u.email}</div>
                           </div>
                         </div>
                       </td>
                       <td>
-                        {isVip ? (
+                        {bucket === 'signed_up_only' ? (
+                          <span className="badge badge-neutral">NO PLAN</span>
+                        ) : isVip ? (
                           <span className="badge badge-primary">VIP</span>
-                        ) : (isTrialActive || isCancelledTrial) ? (
+                        ) : isTrialActive ? (
                           <span className="badge" style={{ backgroundColor: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A', fontWeight: 600 }}>
                             PRO TRIAL
                           </span>
@@ -443,10 +438,21 @@ export default function UsersPage() {
                         )}
                       </td>
                       <td>
-                        {isTrialActive ? (
+                        {isBackOffice ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                            <span className="badge" style={{ backgroundColor: '#EEF2FF', color: '#4F46E5', border: '1px solid #C7D2FE' }}>
+                              Back Office ({u.subscription_status || 'active'})
+                            </span>
+                            {u.plan_end_date && (
+                              <span style={{ fontSize: '0.6875rem', color: '#6366F1' }}>
+                                Until {new Date(u.plan_end_date).toLocaleDateString()}
+                              </span>
+                            )}
+                          </div>
+                        ) : isTrialActive ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                             <span className="badge" style={{ backgroundColor: '#FEF3C7', color: '#B45309', border: '1px solid #FDE68A' }}>
-                              Pro Trial ({daysLeft}d left)
+                              Active Trial ({daysLeft ?? '?'}d left)
                             </span>
                             {u.trial_ends_at && (
                               <span style={{ fontSize: '0.6875rem', color: '#92400E' }}>
@@ -454,22 +460,22 @@ export default function UsersPage() {
                               </span>
                             )}
                           </div>
-                        ) : isConverted ? (
+                        ) : bucket === 'active_paying' ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                            <span className="badge badge-success" style={{ gap: '4px' }}>
-                              <Sparkles size={12} />
-                              <span>Paid (Converted)</span>
+                            <span className={`badge ${isGrace ? 'badge-warning' : 'badge-success'}`}>
+                              {isGrace ? 'Grace Period' : 'Active Paying'}
                             </span>
+                            {u.plan_end_date && (
+                              <span style={{ fontSize: '0.6875rem', color: '#64748B' }}>
+                                Renews {new Date(u.plan_end_date).toLocaleDateString()}
+                              </span>
+                            )}
                           </div>
-                        ) : isCancelledTrial ? (
-                          <span className="badge badge-error">
-                            Trial Expired / Cancelled
-                          </span>
+                        ) : bucket === 'signed_up_only' ? (
+                          <span className="badge badge-neutral">Signed Up Only</span>
                         ) : (
-                          <span className={`badge ${
-                            u.subscription_status === 'active' ? 'badge-success' : 'badge-error'
-                          }`}>
-                            {u.subscription_status || 'expired'}
+                          <span className="badge badge-error">
+                            Trial Churned ({u.subscription_status || 'expired'})
                           </span>
                         )}
                       </td>

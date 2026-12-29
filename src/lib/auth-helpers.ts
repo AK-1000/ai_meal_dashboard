@@ -76,6 +76,8 @@ export async function verifyAdmin(req: Request): Promise<AdminUser | null> {
   }
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function logAdminAction(
   adminId: string,
   action: string,
@@ -87,16 +89,20 @@ export async function logAdminAction(
   try {
     const ipAddress = req?.headers.get('x-forwarded-for') || req?.headers.get('x-real-ip') || '';
     const userAgent = req?.headers.get('user-agent') || '';
+    const safeEntityId = entityId && UUID_REGEX.test(entityId) ? entityId : null;
 
-    await supabaseAdmin.from('admin_audit_log').insert({
+    const { error } = await supabaseAdmin.from('admin_audit_log').insert({
       admin_id: adminId,
       action,
       entity_type: entityType,
-      entity_id: entityId,
-      details,
+      entity_id: safeEntityId,
+      details: safeEntityId !== entityId && entityId ? { ...details, raw_entity_id: entityId } : details,
       ip_address: ipAddress,
       user_agent: userAgent,
     });
+    if (error) {
+      console.error('Failed to insert admin_audit_log row:', error.message, { action, entityType, entityId });
+    }
   } catch (err) {
     console.error('Failed to log admin action:', err);
   }
