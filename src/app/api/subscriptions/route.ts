@@ -49,7 +49,16 @@ export const GET = withAdminAuth(async (req: NextRequest) => {
       if (status === 'trialing') {
         query = query.or('status.eq.trialing,billing_mode.eq.trial');
       } else if (status === 'back_office') {
-        query = query.or('billing_provider.eq.admin,billing_provider.eq.manual,billing_mode.eq.complimentary');
+        const { data: boUsers } = await supabaseAdmin
+          .from('users')
+          .select('id')
+          .neq('account_origin', 'self_signup');
+        const boIds = (boUsers || []).map((u) => u.id);
+        if (boIds.length > 0) {
+          query = query.or(`billing_mode.eq.complimentary,user_id.in.(${boIds.join(',')})`);
+        } else {
+          query = query.eq('billing_mode', 'complimentary');
+        }
       } else {
         query = query.eq('status', status);
       }
