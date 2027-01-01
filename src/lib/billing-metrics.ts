@@ -68,10 +68,21 @@ export function isBackOfficeUser(user: any, activeSub?: any | null): boolean {
 
   const subProvider = String(activeSub?.billing_provider || '').toLowerCase();
   const subMode = String(activeSub?.billing_mode || '').toLowerCase();
-  if (subProvider === 'admin' || subProvider === 'manual') return true;
+  const subStatus = String(activeSub?.status || user?.subscription_status || '').toLowerCase();
+  const trialProvider = String(user?.trial_provider || '').toLowerCase();
+
   if (subMode === 'complimentary') return true;
 
-  const trialProvider = String(user?.trial_provider || '').toLowerCase();
+  // Only treat an admin/manual subscription as Back Office when it is an active/trialing grant
+  // (historical self-signup expired legacy trials had billing_provider='admin' + trial_provider='legacy').
+  if (
+    (subProvider === 'admin' || subProvider === 'manual') &&
+    (subStatus === 'active' || subStatus === 'trialing') &&
+    trialProvider !== 'legacy'
+  ) {
+    return true;
+  }
+
   if (trialProvider === 'admin' && !subProvider) return true;
 
   return false;
